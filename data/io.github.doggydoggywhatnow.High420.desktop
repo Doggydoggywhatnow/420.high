@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=420.high
+GenericName=Challenge Tracker
+Comment=Keep count of bowls, joints or cigarettes in friendly challenges
+Exec=420high
+Icon=io.github.doggydoggywhatnow.High420
+Terminal=false
+Categories=Utility;
+Keywords=challenge;counter;tracker;bowl;joint;cigarette;
+StartupNotify=true
+StartupWMClass=io.github.doggydoggywhatnow.High420

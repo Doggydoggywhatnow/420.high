@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.doggydoggywhatnow.High420</id>
+  <name>420.high</name>
+  <summary>Keep count of bowls, joints or cigarettes in friendly challenges</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Unlicense</project_license>
+  <description>
+    <p>
+      A simple, neutral tracker for smoking challenges. Create a challenge,
+      choose pipe or bong bowls (weed or tobacco), joints or cigarettes, set a
+      goal and add the people taking part. Then tap + whenever someone finishes one.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.doggydoggywhatnow.High420.desktop</launchable>
+  <content_rating type="oars-1.1">
+    <content_attribute id="drugs-narcotics">moderate</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.1.0" date="2026-12-16"/>
+  </releases>
+</component>
