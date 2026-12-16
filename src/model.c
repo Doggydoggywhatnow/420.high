@@ -16,6 +16,7 @@ participant_new(const char *name, int count)
     Participant *p = g_new0(Participant, 1);
     p->name  = g_strdup(name ? name : "");
     p->count = MAX(count, 0);
+    p->finish_ms = -1;
     return p;
 }
 
@@ -44,6 +45,7 @@ challenge_new(ChallengeKind kind, BowlType bowl, Substance sub, int goal)
     c->goal      = CLAMP(goal, 1, 999);
     c->created   = g_get_real_time() / G_USEC_PER_SEC;
     c->people    = g_ptr_array_new_with_free_func(participant_free);
+    c->completed_ms = -1;
     return c;
 }
 
@@ -89,6 +91,98 @@ challenge_total(const Challenge *c)
     for (guint i = 0; i < c->people->len; i++)
         total += ((Participant *)g_ptr_array_index(c->people, i))->count;
     return total;
+}
+
+/* ------------------------------------------------------------------ */
+/* Stopwatch                                                           */
+/* ------------------------------------------------------------------ */
+
+gboolean
+challenge_is_running(const Challenge *c)
+{
+    return c->sw_started_us > 0;
+}
+
+gint64
+challenge_elapsed_ms(const Challenge *c)
+{
+    gint64 ms = c->sw_accum_ms;
+    if (challenge_is_running(c))
+        ms += MAX(g_get_real_time() - c->sw_started_us, 0) / 1000;
+    return MAX(ms, 0);
+}
+
+gboolean
+challenge_is_complete(const Challenge *c)
+{
+    if (c->people->len == 0)
+        return FALSE;
+    for (guint i = 0; i < c->people->len; i++)
+        if (((Participant *)g_ptr_array_index(c->people, i))->count < c->goal)
+            return FALSE;
+    return TRUE;
+}
+
+void
+challenge_sw_start(Challenge *c)
+{
+    if (!challenge_is_running(c))
+        c->sw_started_us = g_get_real_time();
+}
+
+void
+challenge_sw_pause(Challenge *c)
+{
+    if (!challenge_is_running(c))
+        return;
+    c->sw_accum_ms = challenge_elapsed_ms(c);
+    c->sw_started_us = 0;
+}
+
+void
+challenge_sw_reset(Challenge *c)
+{
+    c->sw_accum_ms = 0;
+    c->sw_started_us = 0;
+    c->completed_ms = -1;
+    for (guint i = 0; i < c->people->len; i++)
+        ((Participant *)g_ptr_array_index(c->people, i))->finish_ms = -1;
+}
+
+void
+challenge_update_progress(Challenge *c)
+{
+    gint64 now = challenge_elapsed_ms(c);
+
+    for (guint i = 0; i < c->people->len; i++) {
+        Participant *p = g_ptr_array_index(c->people, i);
+        if (p->count >= c->goal && p->finish_ms < 0)
+            p->finish_ms = now;
+        else if (p->count < c->goal)
+            p->finish_ms = -1;
+    }
+
+    if (challenge_is_complete(c)) {
+        if (c->completed_ms < 0) {
+            /* The challenge ends when the last person finishes. */
+            gint64 last = 0;
+            for (guint i = 0; i < c->people->len; i++)
+                last = MAX(last, ((Participant *)g_ptr_array_index(c->people, i))->finish_ms);
+            c->completed_ms = last;
+            challenge_sw_pause(c);
+        }
+    } else {
+        c->completed_ms = -1;
+    }
+}
+
+char *
+format_duration(gint64 ms)
+{
+    gint64 s = MAX(ms, 0) / 1000;
+    if (s >= 3600)
+        return g_strdup_printf("%d:%02d:%02d", (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    return g_strdup_printf("%d:%02d", (int)(s / 60), (int)(s % 60));
 }
 
 /* ------------------------------------------------------------------ */
@@ -245,6 +339,14 @@ get_int(GKeyFile *kf, const char *group, const char *key, int fallback)
     return err ? fallback : v;
 }
 
+static gint64
+get_int64(GKeyFile *kf, const char *group, const char *key, gint64 fallback)
+{
+    g_autoptr(GError) err = NULL;
+    gint64 v = g_key_file_get_int64(kf, group, key, &err);
+    return err ? fallback : v;
+}
+
 GPtrArray *
 storage_load_challenges(void)
 {
@@ -280,12 +382,20 @@ storage_load_challenges(void)
                 c->created = created;
         }
 
-        gsize n_names = 0, n_counts = 0;
+        c->sw_accum_ms   = MAX(get_int64(kf, g, "stopwatch_ms", 0), 0);
+        c->sw_started_us = MAX(get_int64(kf, g, "stopwatch_started_us", 0), 0);
+        c->completed_ms  = get_int64(kf, g, "completed_ms", -1);
+
+        gsize n_names = 0, n_counts = 0, n_finish = 0;
         g_auto(GStrv) names = g_key_file_get_string_list(kf, g, "names", &n_names, NULL);
         g_autofree int *counts = g_key_file_get_integer_list(kf, g, "counts", &n_counts, NULL);
+        g_auto(GStrv) finish = g_key_file_get_string_list(kf, g, "finish_ms", &n_finish, NULL);
         for (gsize k = 0; k < n_names; k++) {
             int count = (counts && k < n_counts) ? counts[k] : 0;
-            g_ptr_array_add(c->people, participant_new(names[k], count));
+            Participant *p = participant_new(names[k], count);
+            if (finish && k < n_finish)
+                p->finish_ms = g_ascii_strtoll(finish[k], NULL, 10);
+            g_ptr_array_add(c->people, p);
         }
         g_ptr_array_add(list, c);
     }
@@ -309,19 +419,26 @@ storage_save_challenges(GPtrArray *list)
         g_key_file_set_integer(kf, g, "substance", c->substance);
         g_key_file_set_integer(kf, g, "goal", c->goal);
         g_key_file_set_int64(kf, g, "created", c->created);
+        g_key_file_set_int64(kf, g, "stopwatch_ms", c->sw_accum_ms);
+        g_key_file_set_int64(kf, g, "stopwatch_started_us", c->sw_started_us);
+        g_key_file_set_int64(kf, g, "completed_ms", c->completed_ms);
 
         guint n = c->people->len;
         const char **names = g_new0(const char *, n + 1);
         int *counts = g_new0(int, n + 1);
+        char **finish = g_new0(char *, n + 1);
         for (guint k = 0; k < n; k++) {
             Participant *p = g_ptr_array_index(c->people, k);
             names[k]  = p->name;
             counts[k] = p->count;
+            finish[k] = g_strdup_printf("%" G_GINT64_FORMAT, p->finish_ms);
         }
         g_key_file_set_string_list(kf, g, "names", names, n);
         g_key_file_set_integer_list(kf, g, "counts", counts, n);
+        g_key_file_set_string_list(kf, g, "finish_ms", (const char *const *)finish, n);
         g_free(names);
         g_free(counts);
+        g_strfreev(finish);
     }
     return save_keyfile(kf, path);
 }

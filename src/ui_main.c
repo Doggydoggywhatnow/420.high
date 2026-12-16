@@ -11,6 +11,11 @@ typedef struct {
     GtkWidget *rows;
     GtkWidget *entry;
     GtkWidget *confirm;   /* GtkRevealer with the delete confirmation */
+    GtkWidget *sw_title;
+    GtkWidget *sw_time;
+    GtkWidget *sw_toggle;
+    GtkWidget *sw_reset;
+    guint      tick_id;
 } Card;
 
 typedef struct {
@@ -41,19 +46,71 @@ app_save(App *app)
 /* ------------------------------------------------------------------ */
 
 static void
+card_free(gpointer data)
+{
+    Card *card = data;
+    if (card->tick_id)
+        g_source_remove(card->tick_id);
+    g_free(card);
+}
+
+static void card_update_stopwatch(Card *card);
+
+static gboolean
+on_tick(gpointer data)
+{
+    Card *card = data;
+    g_autofree char *t = format_duration(challenge_elapsed_ms(card->c));
+    gtk_label_set_text(GTK_LABEL(card->sw_time), t);
+    return G_SOURCE_CONTINUE;
+}
+
+static void
+card_update_stopwatch(Card *card)
+{
+    Challenge *c = card->c;
+    gboolean complete = c->completed_ms >= 0;
+    gboolean running  = challenge_is_running(c);
+    gint64   elapsed  = challenge_elapsed_ms(c);
+    g_autofree char *t = format_duration(complete ? c->completed_ms : elapsed);
+
+    gtk_label_set_text(GTK_LABEL(card->sw_time), t);
+    gtk_label_set_text(GTK_LABEL(card->sw_title), complete ? "COMPLETED IN" : "STOPWATCH");
+    if (complete)
+        gtk_widget_add_css_class(card->sw_time, "done");
+    else
+        gtk_widget_remove_css_class(card->sw_time, "done");
+
+    gtk_widget_set_visible(card->sw_toggle, !complete);
+    gtk_button_set_label(GTK_BUTTON(card->sw_toggle),
+                         running ? "Pause" : (elapsed > 0 ? "Resume" : "Start"));
+    if (running)
+        gtk_widget_remove_css_class(card->sw_toggle, "accent");
+    else
+        gtk_widget_add_css_class(card->sw_toggle, "accent");
+
+    gboolean any_finish = FALSE;
+    for (guint i = 0; i < c->people->len; i++)
+        if (((Participant *)g_ptr_array_index(c->people, i))->finish_ms >= 0)
+            any_finish = TRUE;
+    gtk_widget_set_sensitive(card->sw_reset, elapsed > 0 || running || complete || any_finish);
+
+    if (running && !card->tick_id)
+        card->tick_id = g_timeout_add(250, on_tick, card);
+    else if (!running && card->tick_id) {
+        g_source_remove(card->tick_id);
+        card->tick_id = 0;
+    }
+}
+
+static void
 card_update_status(Card *card)
 {
     Challenge *c = card->c;
     g_autofree char *status = challenge_status(c);
     gtk_label_set_text(GTK_LABEL(card->status), status);
 
-    gboolean all_done = c->people->len > 0;
-    for (guint i = 0; i < c->people->len; i++) {
-        Participant *p = g_ptr_array_index(c->people, i);
-        if (p->count < c->goal)
-            all_done = FALSE;
-    }
-    if (all_done)
+    if (challenge_is_complete(c))
         gtk_widget_add_css_class(card->root, "complete");
     else
         gtk_widget_remove_css_class(card->root, "complete");
@@ -71,6 +128,13 @@ row_update(Row *r)
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(r->bar), CLAMP(frac, 0.0, 1.0));
     gtk_label_set_markup(GTK_LABEL(r->count), n);
     gtk_widget_set_visible(r->badge, r->p->count >= c->goal);
+    if (r->p->finish_ms >= 0) {
+        g_autofree char *t = format_duration(r->p->finish_ms);
+        g_autofree char *badge = g_strdup_printf("DONE IN %s", t);
+        gtk_label_set_text(GTK_LABEL(r->badge), badge);
+    } else {
+        gtk_label_set_text(GTK_LABEL(r->badge), "GOAL REACHED");
+    }
     gtk_widget_set_sensitive(r->minus, r->p->count > 0);
 }
 
@@ -82,11 +146,17 @@ static void
 on_plus(GtkButton *btn, gpointer data)
 {
     Row *r = data;
+    Challenge *c = r->card->c;
     (void)btn;
+    /* The first count of a fresh challenge starts the stopwatch. */
+    if (!challenge_is_running(c) && challenge_elapsed_ms(c) == 0 && c->completed_ms < 0)
+        challenge_sw_start(c);
     if (r->p->count < 9999)
         r->p->count++;
+    challenge_update_progress(c);
     row_update(r);
     card_update_status(r->card);
+    card_update_stopwatch(r->card);
     app_save(r->card->app);
 }
 
@@ -97,8 +167,10 @@ on_minus(GtkButton *btn, gpointer data)
     (void)btn;
     if (r->p->count > 0)
         r->p->count--;
+    challenge_update_progress(r->card->c);
     row_update(r);
     card_update_status(r->card);
+    card_update_stopwatch(r->card);
     app_save(r->card->app);
 }
 
@@ -113,7 +185,9 @@ on_remove_person(GtkButton *btn, gpointer data)
     /* Removing the row frees `r`; don't touch it afterwards. */
     gtk_box_remove(GTK_BOX(card->rows), r->row);
     g_ptr_array_remove(card->c->people, p);
+    challenge_update_progress(card->c);
     card_update_status(card);
+    card_update_stopwatch(card);
     app_save(card->app);
 }
 
@@ -207,7 +281,9 @@ on_add_person(GtkWidget *w, gpointer data)
 
     gtk_editable_set_text(GTK_EDITABLE(card->entry), "");
     if (card->c->people->len != before) {
+        challenge_update_progress(card->c);
         card_update_status(card);
+        card_update_stopwatch(card);
         app_save(card->app);
     }
 }
@@ -254,6 +330,70 @@ on_confirm_delete(GtkButton *btn, gpointer data)
     delete_card(data);
 }
 
+static void
+card_refresh_rows(Card *card)
+{
+    for (GtkWidget *w = gtk_widget_get_first_child(card->rows); w; w = gtk_widget_get_next_sibling(w)) {
+        Row *r = g_object_get_data(G_OBJECT(w), "row");
+        if (r)
+            row_update(r);
+    }
+}
+
+static void
+on_sw_toggle(GtkButton *btn, gpointer data)
+{
+    Card *card = data;
+    (void)btn;
+    if (challenge_is_running(card->c))
+        challenge_sw_pause(card->c);
+    else
+        challenge_sw_start(card->c);
+    card_update_stopwatch(card);
+    app_save(card->app);
+}
+
+static void
+on_sw_reset(GtkButton *btn, gpointer data)
+{
+    Card *card = data;
+    (void)btn;
+    challenge_sw_reset(card->c);
+    card_refresh_rows(card);
+    card_update_stopwatch(card);
+    app_save(card->app);
+}
+
+static GtkWidget *
+build_stopwatch(Card *card)
+{
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_widget_add_css_class(box, "stopwatch");
+
+    GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_hexpand(text, TRUE);
+    gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+    card->sw_title = ui_label("STOPWATCH", "section-label", 0.0f);
+    gtk_box_append(GTK_BOX(text), card->sw_title);
+    card->sw_time = ui_label("0:00", "timer", 0.0f);
+    gtk_box_append(GTK_BOX(text), card->sw_time);
+    gtk_box_append(GTK_BOX(box), text);
+
+    card->sw_toggle = gtk_button_new_with_label("Start");
+    gtk_widget_set_valign(card->sw_toggle, GTK_ALIGN_CENTER);
+    gtk_widget_set_size_request(card->sw_toggle, 86, -1);
+    g_signal_connect(card->sw_toggle, "clicked", G_CALLBACK(on_sw_toggle), card);
+    gtk_box_append(GTK_BOX(box), card->sw_toggle);
+
+    card->sw_reset = gtk_button_new_with_label("Reset");
+    gtk_widget_add_css_class(card->sw_reset, "flat");
+    gtk_widget_set_valign(card->sw_reset, GTK_ALIGN_CENTER);
+    gtk_widget_set_tooltip_text(card->sw_reset, "Reset the stopwatch and recorded finish times");
+    g_signal_connect(card->sw_reset, "clicked", G_CALLBACK(on_sw_reset), card);
+    gtk_box_append(GTK_BOX(box), card->sw_reset);
+    return box;
+}
+
 static GtkWidget *
 build_card(App *app, Challenge *c)
 {
@@ -263,7 +403,7 @@ build_card(App *app, Challenge *c)
 
     card->root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_add_css_class(card->root, "card");
-    g_object_set_data_full(G_OBJECT(card->root), "card", card, g_free);
+    g_object_set_data_full(G_OBJECT(card->root), "card", card, card_free);
 
     /* Header: title, chips, delete */
     GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -329,6 +469,9 @@ build_card(App *app, Challenge *c)
     gtk_label_set_wrap(GTK_LABEL(card->status), TRUE);
     gtk_box_append(GTK_BOX(card->root), card->status);
 
+    /* Stopwatch */
+    gtk_box_append(GTK_BOX(card->root), build_stopwatch(card));
+
     GtkWidget *divider = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_add_css_class(divider, "divider");
     gtk_box_append(GTK_BOX(card->root), divider);
@@ -353,6 +496,7 @@ build_card(App *app, Challenge *c)
     gtk_box_append(GTK_BOX(card->root), add_line);
 
     card_update_status(card);
+    card_update_stopwatch(card);
     return card->root;
 }
 

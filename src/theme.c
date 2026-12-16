@@ -125,6 +125,9 @@ static const char *css_template =
     ".done-badge { color: @hi_accent; font-weight: 900; font-size: 10px; letter-spacing: 1px; }\n"
     ".status { color: @hi_muted; font-size: 13px; }\n"
     ".divider { background: @hi_border; min-height: 1px; }\n"
+    ".stopwatch { background: @hi_surface2; border: 1px solid @hi_border; border-radius: 12px; padding: 8px 10px 8px 14px; }\n"
+    ".timer { font-size: 26px; font-weight: 900; font-feature-settings: \"tnum\"; }\n"
+    ".timer.done { color: @hi_accent; }\n"
     ".confirm-box { background: alpha(@hi_danger, 0.10); border: 1px solid alpha(@hi_danger, 0.35);"
     "  border-radius: 12px; padding: 10px 12px; }\n"
 

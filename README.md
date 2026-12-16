@@ -17,6 +17,10 @@ count of challenges that would happen anyway.
 - **Goal:** how many each person is going for (1 to 999)
 - **People:** an optional comma-separated list of who's competing (defaults to "You").
   You can add or remove people from a challenge later.
+- **Stopwatch on every challenge:** starts on the first **+** (or press Start), can be
+  paused, resumed and reset. Each person's time is recorded when they reach the goal
+  ("DONE IN 4:07"), and the stopwatch stops with "Completed in …" once everyone is done.
+  It keeps running even if the app is closed.
 - **Per-person counters** with progress bars, a "goal reached" badge and a live
   status line ("Sam leads · 12 bong bowls total")
 - **Three themes:** Black, White and Dark green
@@ -40,8 +44,12 @@ sudo apt install build-essential cmake pkg-config libgtk-4-dev dpkg-dev
 ```
 
 ```bash
-sudo apt install ./dist/420high_0.1.0_amd64.deb
+sudo apt install ./dist/420high_0.2.0_amd64.deb
 ```
+
+To update, install the newer `.deb` the same way. apt upgrades the installed
+version in place, so there's no need to remove the old one first, and your
+challenges and settings are kept.
 
 Then start **420.high** from your app menu, or run `420high`. The package works
 on both X11 and Wayland sessions; GTK picks the right one automatically. To force
