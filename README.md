@@ -77,7 +77,7 @@ ANDROID_HOME=/path/to/sdk ./packaging/build-apk.sh
 The required SDK packages are listed at the top of the script. Updates only install
 over an existing app if they're signed with the same key
 (`~/.android/420high.keystore`, or set `KEYSTORE`), so back that file up.
-The APK builds, but the Android screens have not yet been tested on a device.
+The APK has been confirmed to work on a phone.
 
 ### macOS and Windows (not packaged yet)
 
