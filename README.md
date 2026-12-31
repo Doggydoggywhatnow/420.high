@@ -65,6 +65,13 @@ for example Ubuntu 22.04 or Debian 12), run the script on that release.
 cmake -S . -B build && cmake --build build && ./build/420high
 ```
 
+### Android: .apk (in progress)
+
+The Android app lives in `android/`. It uses the same C code (`src/model.c`) as the
+desktop app, with a native Android screen on top. `packaging/build-apk.sh` builds it;
+the requirements are listed at the top of that script. **The APK build has not been
+run yet**, so expect to fix things on the first run.
+
 ### macOS and Windows (not packaged yet)
 
 - **macOS:** `brew install gtk4 cmake pkg-config`, then use the development build commands.
