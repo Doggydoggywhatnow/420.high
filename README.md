@@ -65,12 +65,19 @@ for example Ubuntu 22.04 or Debian 12), run the script on that release.
 cmake -S . -B build && cmake --build build && ./build/420high
 ```
 
-### Android: .apk (in progress)
+### Android: .apk
 
 The Android app lives in `android/`. It uses the same C code (`src/model.c`) as the
-desktop app, with a native Android screen on top. `packaging/build-apk.sh` builds it;
-the requirements are listed at the top of that script. **The APK build has not been
-run yet**, so expect to fix things on the first run.
+desktop app, with a native Android screen on top. It targets 64-bit ARM, Android 9+.
+
+```bash
+ANDROID_HOME=/path/to/sdk ./packaging/build-apk.sh
+```
+
+The required SDK packages are listed at the top of the script. Updates only install
+over an existing app if they're signed with the same key
+(`~/.android/420high.keystore`, or set `KEYSTORE`), so back that file up.
+The APK builds, but the Android screens have not yet been tested on a device.
 
 ### macOS and Windows (not packaged yet)
 

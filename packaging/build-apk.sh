@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a sideloadable Android .apk (arm64).  NOTE: not yet run end to end.
+# Build a sideloadable Android .apk (arm64).
 #
 # Needs: JDK 17+, meson, ninja, pkg-config, zip, curl, and an Android SDK with
 #   sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
@@ -13,7 +13,7 @@ NDK="$ANDROID_HOME/ndk/27.2.12479018"
 BT="$ANDROID_HOME/build-tools/35.0.0"
 JAR="$ANDROID_HOME/platforms/android-35/android.jar"
 TC="$NDK/toolchains/llvm/prebuilt/$(uname -s | tr '[:upper:]' '[:lower:]')-x86_64/bin"
-API=24
+API=28   # Android 9: first release with iconv, which GLib needs
 GLIB=2.80.5
 VERSION="$(sed -n 's/^project(high420 VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
 IFS=. read -r MA MI PA <<< "$VERSION"
